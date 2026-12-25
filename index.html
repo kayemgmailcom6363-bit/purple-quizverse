@@ -352,4 +352,252 @@ function renderQuestion(){
  $("questionText").textContent=q[0];
  $("feedback").classList.add("hidden");
  $("feedback").textContent="";
- $("liveScore").textConte
+ 
+$("liveScore").textContent=`${score} / 800`;
+$("nextBtn").disabled=true;
+$("nextBtn").textContent=(questionIndex===9&&stageIndex===3)?"FINISH CHAMPIONSHIP →":"CONTINUE →";
+
+document.querySelectorAll("#stageProgress .stage").forEach((node,i)=>{
+  node.classList.toggle("active",i===stageIndex);
+  node.classList.toggle("done",i<stageIndex);
+});
+
+const correctAnswer=q[3];
+const choices=q[2].map((text,i)=>({
+  text,
+  correct:i===correctAnswer
+}));
+const shuffled=shuffle(choices);
+
+$("answers").innerHTML="";
+shuffled.forEach((choice,i)=>{
+  const b=document.createElement("button");
+  b.className="answer";
+  b.textContent=String.fromCharCode(65+i)+". "+choice.text;
+  b.addEventListener("click",()=>chooseAnswer(choice,b));
+  $("answers").appendChild(b);
+});
+
+$("questionText").classList.remove("animate");
+void $("questionText").offsetWidth;
+$("questionText").classList.add("animate");
+}
+
+function chooseAnswer(choice,button){
+  if(answered)return;
+  answered=true;
+
+  const q=questionOrder[stageIndex][questionIndex];
+  const buttons=[...$("answers").children];
+
+  buttons.forEach(b=>b.disabled=true);
+
+  if(choice.correct){
+    score+=20;
+    correct++;
+    button.classList.add("correct");
+    $("feedback").textContent="✦ CORRECT! "+q[4];
+  }else{
+    button.classList.add("wrong");
+    const right=buttons.find(b=>
+      b.textContent.endsWith(q[2][q[3]])
+    );
+    if(right)right.classList.add("correct");
+
+    $("feedback").textContent=
+      "Not quite! The correct answer is "+
+      q[2][q[3]]+". "+q[4];
+  }
+
+  $("feedback").classList.remove("hidden");
+  $("liveScore").textContent=`${score} / 800`;
+  $("nextBtn").disabled=false;
+}
+
+function nextQuestion(){
+  if(!answered)return;
+
+  questionIndex++;
+
+  if(questionIndex<10){
+    renderQuestion();
+    return;
+  }
+
+  if(stageIndex<3){
+    showStageBreak();
+    return;
+  }
+
+  finishChampionship();
+}
+
+function showStageBreak(){
+  const s=stages[stageIndex];
+
+  $("breakIcon").textContent=s.icon;
+  $("breakTitle").textContent=
+    stageIndex===0?"The journey has begun!":
+    stageIndex===1?"You're going deeper!":
+    "You're almost a Purple Legend!";
+
+  $("breakText").textContent=
+    `You completed ${s.name}. The next stage awaits. Take a breath and keep going!`;
+
+  $("breakScore").textContent=score;
+  show("stageBreak");
+}
+
+function continueChampionship(){
+  stageIndex++;
+  questionIndex=0;
+  show("quiz");
+  renderQuestion();
+}
+
+async function finishChampionship(){
+  show("result");
+
+  $("finalScore").textContent=score;
+  $("correctCount").textContent=correct;
+  $("accuracy").textContent=Math.round(correct/40*100)+"%";
+
+  $("resultIcon").textContent=
+    score===800?"👑":score>=600?"💜":
+    score>=400?"✨":"🌙";
+
+  $("resultTitle").textContent=
+    score===800?"PURPLE LEGEND":
+    score>=600?"ARMY CHAMPION":
+    score>=400?"PURPLE STAR":"YOUR JOURNEY CONTINUES";
+
+  $("resultMessage").textContent=
+    score===800
+    ?"A perfect score! You've conquered every question in the Purple Quizverse."
+    :score>=600
+    ?"An incredible achievement. Your BTS knowledge shines bright!"
+    :score>=400
+    ?"Well done! You made it through all four stages."
+    :"You completed the championship! Keep exploring BTS.";
+
+  $("saveStatus").textContent="Saving your result...";
+  await saveResult();
+}
+
+async function saveResult(){
+  const row={
+    player_name:player,
+    score:score,
+    difficulty:"Championship"
+  };
+
+  if(!db){
+    saveLocal(row);
+    $("saveStatus").textContent=
+      "Saved on this device only. Check your Supabase connection.";
+    return;
+  }
+
+  try{
+    const {error}=await db.from("quiz_scores").insert(row);
+    if(error)throw error;
+
+    $("saveStatus").textContent=
+      "✦ Your score has been submitted to the global Hall of ARMY!";
+  }catch(err){
+    console.error(err);
+    saveLocal(row);
+    $("saveStatus").textContent=
+      "Online submission failed. Your score was saved on this device instead.";
+  }
+}
+
+function saveLocal(row){
+  const data=JSON.parse(
+    localStorage.getItem("purpleQuizScores")||"[]"
+  );
+
+  data.push({...row,created_at:new Date().toISOString()});
+  localStorage.setItem("purpleQuizScores",JSON.stringify(data));
+}
+
+function goHome(){
+  show("home");
+}
+
+async function openLeaderboard(){
+  show("leaderboard");
+  await loadLeaderboard();
+}
+
+async function loadLeaderboard(){
+  $("boardRows").innerHTML=
+    '<tr><td colspan="4" class="empty">Loading champions...</td></tr>';
+
+  let rows=[];
+  let online=false;
+
+  if(db){
+    try{
+      const {data,error}=await db.from("quiz_scores")
+        .select("player_name,score,difficulty,created_at")
+        .eq("difficulty","Championship")
+        .order("score",{ascending:false})
+        .order("created_at",{ascending:true})
+        .limit(100);
+
+      if(error)throw error;
+
+      rows=data||[];
+      online=true;
+    }catch(err){
+      console.error(err);
+    }
+  }
+
+  if(!online){
+    rows=JSON.parse(
+      localStorage.getItem("purpleQuizScores")||"[]"
+    )
+    .filter(r=>r.difficulty==="Championship")
+    .sort((a,b)=>b.score-a.score)
+    .slice(0,100);
+  }
+
+  $("boardStatus").textContent=online
+    ?"GLOBAL LEADERBOARD · TOP 100 CHAMPIONS"
+    :"LOCAL SCORES ONLY · Check your Supabase connection.";
+
+  if(!rows.length){
+    $("boardRows").innerHTML=
+      '<tr><td colspan="4" class="empty">No champions yet. Be the first! 💜</td></tr>';
+    return;
+  }
+
+  $("boardRows").innerHTML="";
+
+  rows.forEach((r,i)=>{
+    const tr=document.createElement("tr");
+
+    const values=[
+      i+1,
+      r.player_name,
+      r.score+"/800",
+      r.created_at
+        ?new Date(r.created_at).toLocaleDateString()
+        :"—"
+    ];
+
+    values.forEach((value,j)=>{
+      const td=document.createElement("td");
+      td.textContent=value;
+      if(j===0)td.className="rank";
+      tr.appendChild(td);
+    });
+
+    $("boardRows").appendChild(tr);
+  });
+}
+</script>
+</body>
+</html>
